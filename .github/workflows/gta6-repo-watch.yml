@@ -1,1 +1,109 @@
+name: GTA VI Public Repository Watch
+
+on:
+  schedule:
+    # Every five minutes, offset from the top of the hour to avoid congestion.
+    - cron: '3-58/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      test_alert:
+        description: 'Send a test notification to the tracking issue'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: gta-vi-public-repository-watcher
+  cancel-in-progress: false
+
+jobs:
+  look-for-public-repos:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare public repository lists and post alerts
+        uses: actions/github-script@v9
+        with:
+          script: |
+            // Add GitHub user and organization accounts here. No private access is used.
+            const targets = [
+              { type: 'user', name: 'codec-d' },
+              { type: 'user', name: 'Marvisak' },
+              { type: 'user', name: 'fxceless' },
+              { type: 'user', name: 'avatarmanz' },
+              { type: 'user', name: 'JamesCicada' },
+              { type: 'org', name: 'xcl-dev' }
+            ];
+            const issueTitle = 'GTA VI repo watcher — alerts';
+            const marker = 'GTA_REPO_WATCH_STATE';
+            const describe = 'This issue is managed by GitHub Actions. **Click Subscribe** to receive notifications when a monitored account publishes a new public repository. The first scan establishes a baseline and sends no alerts.';
+            const stateBody = state => `${describe}\n\n<!-- ${marker}\n${JSON.stringify(state)}\n-->`;
+            const parseState = body => {
+              const match = (body || '').match(/<!-- GTA_REPO_WATCH_STATE\n([^\n]+)\n-->/);
+              if (!match) throw new Error('Cannot read tracking state. Do not manually remove the hidden state comment from the tracking issue.');
+              return JSON.parse(match[1]);
+            };
+
+            // Read the tracking issue. The hidden JSON in its body is the baseline.
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo, state: 'all', per_page: 100
+            });
+            const issue = issues.find(i => !i.pull_request && i.title === issueTitle);
+            const previous = issue ? parseState(issue.body) : {};
+            const next = { ...previous };
+            const newlyPublic = [];
+            let checked = 0;
+
+            for (const target of targets) {
+              const key = `${target.type}/${target.name}`;
+              try {
+                const repos = target.type === 'org'
+                  ? await github.paginate(github.rest.repos.listForOrg, { org: target.name, per_page: 100, type: 'public' })
+                  : await github.paginate(github.rest.repos.listForUser, { username: target.name, per_page: 100, type: 'owner' });
+                const names = [...new Set(repos.filter(r => !r.private).map(r => r.full_name))].sort();
+                if (Object.prototype.hasOwnProperty.call(previous, key)) {
+                  const before = new Set(previous[key]);
+                  for (const name of names) {
+                    if (!before.has(name)) newlyPublic.push(name);
+                  }
+                }
+                // Never interpret an account API failure as deleted repos.
+                next[key] = names;
+                checked++;
+              } catch (error) {
+                core.warning(`Could not check ${key}: ${error.message}. Keeping the prior snapshot.`);
+              }
+            }
+            if (checked === 0) throw new Error('No GitHub accounts could be checked. No state was changed.');
+
+            if (!issue) {
+              const created = await github.rest.issues.create({
+                ...context.repo, title: issueTitle, body: stateBody(next)
+              });
+              core.notice(`Created baseline issue: ${created.data.html_url}. Open it and click Subscribe.`);
+              return;
+            }
+
+            if (newlyPublic.length > 0) {
+              const lines = newlyPublic.map(name => `- https://github.com/${name}`);
+              await github.rest.issues.createComment({
+                ...context.repo, issue_number: issue.number,
+                body: `🔔 @${context.repo.owner} **Newly public repository detected** (${new Date().toISOString()}):\n\n${lines.join('\n')}\n\nThese links are **not verified as safe or authentic**. Examine the source and maintainers before trusting any downloads.`
+              });
+            }
+            if (JSON.stringify(previous) !== JSON.stringify(next)) {
+              await github.rest.issues.update({
+                ...context.repo, issue_number: issue.number, body: stateBody(next)
+              });
+            }
+            if (context.eventName === 'workflow_dispatch' && String(context.payload.inputs?.test_alert) === 'true') {
+              await github.rest.issues.createComment({
+                ...context.repo, issue_number: issue.number,
+                body: `✅ @${context.repo.owner} Test notification from GTA VI repo watcher at ${new Date().toISOString()}. No new repository is implied.`
+              });
+            }
+            core.notice(`Checked ${checked}/${targets.length} accounts. Found ${newlyPublic.length} newly public repositories.`);
 
