@@ -1,6 +1,9 @@
 name: GTA VI Public Repository Watch
 
 on:
+  push:
+    branches:
+      - main
   schedule:
     # Every five minutes, offset from the top of the hour to avoid congestion.
     - cron: '3-58/5 * * * *'
