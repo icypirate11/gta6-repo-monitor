@@ -38,6 +38,10 @@ jobs:
               { type: 'user', name: 'fxceless' },
               { type: 'user', name: 'avatarmanz' },
               { type: 'user', name: 'JamesCicada' },
+              { type: 'user', name: 'Itsbatt' },
+              { type: 'user', name: 'Belobug' },
+              { type: 'user', name: 'DexNom' },
+              { type: 'user', name: 'Zettrox' },
               { type: 'org', name: 'xcl-dev' }
             ];
             const issueTitle = 'GTA VI repo watcher — alerts';
